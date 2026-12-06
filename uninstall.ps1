@@ -3,8 +3,8 @@
 
 $installDir = Join-Path $env:LOCALAPPDATA "Dictador"
 
-Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
-    Where-Object { $_.CommandLine -like "*$installDir*" } |
+Get-CimInstance Win32_Process -Filter "Name like 'python%' or Name = 'whisper-server.exe'" |
+    Where-Object { $_.CommandLine -like "*$installDir*" -or $_.ExecutablePath -like "$installDir*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 foreach ($dir in @([Environment]::GetFolderPath("Startup"), [Environment]::GetFolderPath("Programs"))) {
@@ -13,4 +13,8 @@ foreach ($dir in @([Environment]::GetFolderPath("Startup"), [Environment]::GetFo
 Start-Sleep -Seconds 1  # let the process release its files
 Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue
 
-Write-Host "Dictador desinstalado. Los modelos descargados quedan en ~\.cache\huggingface (podés borrarlos a mano)." -ForegroundColor Green
+Write-Host "Dictador desinstalado (incluidos sus modelos)." -ForegroundColor Green
+$oldCache = Join-Path $env:USERPROFILE ".cache\huggingface"
+if (Test-Path $oldCache) {
+    Write-Host "Dictador 1.x guardaba modelos en $oldCache; podés borrarlos a mano si nada más los usa."
+}
