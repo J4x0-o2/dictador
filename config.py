@@ -1,7 +1,8 @@
 import json
 import logging
 
-DEFAULTS = {"model": "small"}
+DEVICES = ("auto", "gpu", "cpu")
+DEFAULTS = {"model": "small", "device": "auto", "threads": None}
 
 log = logging.getLogger("dictado")
 
@@ -16,4 +17,14 @@ def load_config(path):
     except (OSError, ValueError):
         log.warning("config.json inválido, usando valores por defecto")
         return dict(DEFAULTS)
-    return {**DEFAULTS, **data} if isinstance(data, dict) else dict(DEFAULTS)
+    if not isinstance(data, dict):
+        return dict(DEFAULTS)
+    config = {**DEFAULTS, **data}
+    if config["device"] not in DEVICES:
+        log.warning("device '%s' inválido, usando 'auto'", config["device"])
+        config["device"] = "auto"
+    threads = config["threads"]
+    if threads is not None and (not isinstance(threads, int) or isinstance(threads, bool) or threads < 1):
+        log.warning("threads '%s' inválido, se calcula automáticamente", threads)
+        config["threads"] = None
+    return config

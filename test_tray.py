@@ -1,3 +1,5 @@
+import pytest
+
 from icon import COLORS, make_icon
 
 
@@ -13,6 +15,7 @@ def test_each_state_uses_its_own_color():
 
 
 def test_hotkey_is_ignored_while_paused(monkeypatch):
+    pytest.importorskip("winsound", reason="dictado.py runs on Windows only")
     import dictado
 
     dictation = dictado.Dictation(model=None)
