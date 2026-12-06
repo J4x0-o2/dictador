@@ -1,3 +1,5 @@
+import pytest
+
 from icon import COLORS, make_icon
 
 
@@ -13,6 +15,7 @@ def test_each_state_uses_its_own_color():
 
 
 def test_hotkey_is_ignored_while_paused(monkeypatch):
+    pytest.importorskip("winsound", reason="dictado.py runs on Windows only")
     import dictado
 
     dictation = dictado.Dictation(model=None)
@@ -20,3 +23,28 @@ def test_hotkey_is_ignored_while_paused(monkeypatch):
     dictation.paused = True
     dictation.toggle()
     assert dictation.stream is None
+
+
+def test_engine_is_stopped_when_startup_fails_after_it_started(monkeypatch):
+    pytest.importorskip("winsound", reason="dictado.py runs on Windows only")
+    import dictado
+
+    stopped = []
+
+    class FakeServer:
+        backend, threads = "CPU", 1
+
+        def stop(self):
+            stopped.append(True)
+
+    class FakeIcon:
+        visible = False
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(dictado, "start_engine", lambda *_: FakeServer())
+    monkeypatch.setattr(dictado.sd, "query_devices", lambda **_: (_ for _ in ()).throw(OSError("no mic")))
+    dictation = dictado.Dictation(model=None)
+    dictado.load_engine(FakeIcon(), dictation, lambda _state: None)
+    assert stopped == [True]

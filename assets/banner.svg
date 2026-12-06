@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="Dictador: white lips on a black background">
+  <rect width="1280" height="400" fill="#000000"/>
+  <g transform="translate(460 54) scale(0.9)" fill="#FFFFFF">
+    <path d="M20 100 C 80 80, 120 30, 165 38 C 180 40, 190 52, 200 58 C 210 52, 220 40, 235 38 C 280 30, 320 80, 380 100 C 320 102, 260 92, 200 97 C 140 92, 80 102, 20 100 Z"/>
+    <path d="M20 100 C80 106 140 117.1 200 120.1 C260 123.1 320 106 380 100 C330 150 270 180 200 180 C130 180 70 150 20 100 Z"/>
+  </g>
+  <text x="647" y="302" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="600" letter-spacing="14">DICTADOR</text>
+  <text x="641" y="340" text-anchor="middle" fill="#A3A3A3" font-family="'Space Grotesk', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" letter-spacing="1.4">Local voice dictation for Windows</text>
+</svg>

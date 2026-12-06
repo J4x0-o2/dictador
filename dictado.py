@@ -21,15 +21,20 @@ import pystray
 import sounddevice as sd
 
 from config import load_config
+from engine import SAMPLE_RATE, WhisperServer, default_threads, start_engine
 from icon import make_icon
 from text import clean_transcript
+from version import __version__
 
 HOTKEY = "ctrl+alt+space"
 LANGUAGE = "es"
-BEAM_SIZE = 3  # 1 = greedy (fastest); higher explores more candidates for accuracy
-SAMPLE_RATE = 16000  # Whisper expects 16 kHz mono audio
-LOG_FILE = Path(__file__).with_name("dictado.log")
-CONFIG_FILE = Path(__file__).with_name("config.json")
+APP_DIR = Path(__file__).parent
+LOG_FILE = APP_DIR / "dictado.log"
+CONFIG_FILE = APP_DIR / "config.json"
+SERVER_LOG = APP_DIR / "whisper-server.log"
+SERVER_BIN = APP_DIR / "bin" / ("whisper-server.exe" if sys.platform == "win32" else "whisper-server")
+MODELS_DIR = APP_DIR / "models"
+VAD_MODEL = MODELS_DIR / "ggml-silero-v5.1.2.bin"
 
 handlers = [logging.FileHandler(LOG_FILE, encoding="utf-8")]
 if sys.stdout is not None:  # None when launched with pythonw.exe (no console)
@@ -102,8 +107,7 @@ class Dictation:
             log.info("Audio demasiado corto, ignorado.")
             return
         started = time.time()
-        segments, _ = self.model.transcribe(audio, language=LANGUAGE, vad_filter=True, beam_size=BEAM_SIZE)
-        text = clean_transcript(segment.text for segment in segments)
+        text = clean_transcript([self.model.transcribe(audio)])
         log.info("Transcripción en %.1f s", time.time() - started)
         if not text:
             log.info("No se detectó voz.")
@@ -129,34 +133,56 @@ TITLES = {
 }
 
 
+def make_server_factory(config):
+    model_path = MODELS_DIR / f"ggml-{config['model']}.bin"
+    threads = config["threads"] or default_threads()
+
+    def make_server(use_gpu):
+        return WhisperServer(
+            SERVER_BIN, model_path, threads=threads, language=LANGUAGE, use_gpu=use_gpu,
+            log_path=SERVER_LOG, vad_model=VAD_MODEL if VAD_MODEL.exists() else None,
+        )
+
+    return make_server
+
+
+def load_engine(icon, dictation, show_state):
+    icon.visible = True
+    try:
+        config = load_config(CONFIG_FILE)
+        log.info("Dictador %s - modelo '%s', dispositivo '%s'", __version__, config["model"], config["device"])
+        started = time.time()
+        dictation.model = start_engine(config["device"], make_server_factory(config))
+        log.info("Motor listo en %.1f s usando %s, %d hilos", time.time() - started,
+                 dictation.model.backend, dictation.model.threads)
+        log.info("Micrófono: %s", sd.query_devices(kind="input")["name"])
+        keyboard.add_hotkey(HOTKEY, dictation.toggle)
+        show_state("idle")
+        log.info(f"Listo. Presioná {HOTKEY} para empezar/terminar.")
+    except Exception:
+        log.exception("No se pudo iniciar")
+        if dictation.model is not None:
+            dictation.model.stop()
+        icon.stop()
+
+
 def main():
     tray = pystray.Icon("dictador", make_icon("loading"), TITLES["loading"])
 
     def show_state(state):
         tray.icon = make_icon(state)
-        tray.title = TITLES[state]
+        title = TITLES[state]
+        if dictation.model is not None:
+            title = f"{title} - {dictation.model.backend}"
+        tray.title = title
 
     dictation = Dictation(model=None, on_state_change=show_state)
-
-    def load_model(icon):
-        icon.visible = True
-        try:
-            from faster_whisper import WhisperModel  # slow import, keep it off the startup path
-
-            model_size = load_config(CONFIG_FILE)["model"]
-            log.info(f"Cargando modelo '{model_size}' (la primera vez lo descarga)...")
-            dictation.model = WhisperModel(model_size, device="cpu", compute_type="int8")
-            log.info("Micrófono: %s", sd.query_devices(kind="input")["name"])
-            keyboard.add_hotkey(HOTKEY, dictation.toggle)
-            show_state("idle")
-            log.info(f"Listo. Presioná {HOTKEY} para empezar/terminar.")
-        except Exception:
-            log.exception("No se pudo iniciar")
-            icon.stop()
 
     def exit_app(icon, _item):
         log.info("Saliendo")
         keyboard.unhook_all()
+        if dictation.model is not None:
+            dictation.model.stop()
         icon.stop()
 
     tray.menu = pystray.Menu(
@@ -166,7 +192,7 @@ def main():
         ),
         pystray.MenuItem("Salir", exit_app),
     )
-    tray.run(setup=load_model)
+    tray.run(setup=lambda icon: load_engine(icon, dictation, show_state))
 
 
 if __name__ == "__main__":

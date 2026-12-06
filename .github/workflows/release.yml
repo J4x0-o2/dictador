@@ -1,0 +1,76 @@
+# Builds whisper.cpp's whisper-server for Windows x64 and attaches it to the
+# GitHub release of the pushed tag. The build loads its backends at runtime:
+# Vulkan (any GPU vendor) when a driver is present, plus the CPU variant that
+# matches the processor (AVX2, AVX-512...). The installer downloads this zip.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  WHISPER_CPP_VERSION: v1.9.6
+  VULKAN_VERSION: 1.4.313.2
+
+jobs:
+  whisper-server-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Clone whisper.cpp
+        run: git clone --depth 1 --branch $env:WHISPER_CPP_VERSION https://github.com/ggml-org/whisper.cpp whisper.cpp
+
+      - name: Install Vulkan SDK
+        run: |
+          curl.exe -L -o "$env:RUNNER_TEMP\vulkan-sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          & "$env:RUNNER_TEMP\vulkan-sdk.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
+
+      - name: Set up MSVC tools (dumpbin)
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        # Static MSVC runtime and ggml's own thread pool (no OpenMP), so the
+        # zip runs on machines without the Visual C++ redistributable.
+        run: >
+          cmake -S whisper.cpp -B build -A x64
+          -DBUILD_SHARED_LIBS=ON
+          -DGGML_BACKEND_DL=ON
+          -DGGML_CPU_ALL_VARIANTS=ON
+          -DGGML_VULKAN=ON
+          -DGGML_OPENMP=OFF
+          -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          -DWHISPER_BUILD_TESTS=OFF
+          -DWHISPER_BUILD_SERVER=ON
+
+      - name: Build
+        run: cmake --build build --config Release --target whisper-server -j 4
+
+      - name: Pack
+        run: |
+          New-Item -ItemType Directory bin | Out-Null
+          Copy-Item build\bin\Release\*.exe, build\bin\Release\*.dll bin\
+          Get-ChildItem bin | Format-Table Name, Length
+          if (-not (Test-Path bin\whisper-server.exe)) { throw "whisper-server.exe missing" }
+          if (-not (Test-Path bin\ggml-vulkan.dll)) { throw "ggml-vulkan.dll missing" }
+          $deps = Get-ChildItem bin\*.exe, bin\*.dll | ForEach-Object { dumpbin /dependents $_.FullName } | Out-String
+          if ($deps -match '(?i)(msvcp|vcruntime|vcomp)\d+') { throw "binaries still need the MSVC runtime: $($Matches[0])" }
+          Compress-Archive -Path bin\* -DestinationPath whisper-server-win-x64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-server-win-x64
+          path: whisper-server-win-x64.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: whisper-server-win-x64.zip
+          body: See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md).
