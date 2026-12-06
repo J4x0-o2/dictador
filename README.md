@@ -57,6 +57,31 @@ Todo queda en `%LOCALAPPDATA%\Dictador`:
 - `dictado.log`: registro de cada grabación, transcripción y del dispositivo usado.
 - `whisper-server.log`: salida del motor, útil si algo falla.
 
+## Estado de la versión 2.0.0
+
+Probado en Linux (Ryzen 7 5825U con Radeon integrada, modelo `small`, 11 s de audio):
+
+| Motor | Tiempo de transcripción |
+| --- | --- |
+| Dictador 1.x (faster-whisper, CPU) | 2.9 s |
+| 2.0.0 con GPU (Vulkan) | 0.81 s |
+| 2.0.0 con CPU | 2.35 s |
+
+### Pendiente de verificar
+
+- Compilación del motor para Windows en GitHub Actions (`release.yml`).
+- Instalación y desinstalación en Windows con el instalador nuevo.
+- Uso real en Windows: ícono de la bandeja mostrando `GPU (...)` o `CPU`, atajo, pegado y velocidad.
+- Los tests que solo corren en Windows (`test_tray.py`).
+
+### Limitaciones conocidas
+
+- Si `whisper-server` se cierra a mitad de la sesión, no se reinicia solo: hay que reiniciar Dictador.
+- Si la GPU falla y Dictador cae a CPU, `whisper-server.log` se sobrescribe y se pierde el detalle del error de la GPU.
+- Una GPU por software (por ejemplo, el controlador básico de Microsoft) puede detectarse como GPU y ser más lenta que la CPU; en ese caso poné `"device": "cpu"`.
+- El instalador borra el entorno de Python antes de reinstalarlo: si se corta a mitad de camino, volvé a ejecutarlo.
+- El arranque real del servidor (`WhisperServer.start`) no tiene tests automáticos; se verificó a mano.
+
 ## Desinstalación
 
 ```powershell
