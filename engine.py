@@ -7,6 +7,7 @@ AVX-512...). Dictador keeps one server running so the model stays in memory
 between dictations, and falls back to a CPU-only server if the GPU one fails.
 """
 
+import atexit
 import io
 import json
 import logging
@@ -27,6 +28,9 @@ SAMPLE_RATE = 16000
 MAX_THREADS = 8  # whisper.cpp gains little past this and starves the rest of the system
 
 log = logging.getLogger("dictado")
+
+# Ignore the system proxy: the server always lives on 127.0.0.1.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class EngineError(RuntimeError):
@@ -91,6 +95,48 @@ def _multipart(fields, filename, payload):
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
+def _kill_with_parent(process):
+    """On Windows, children outlive their parent; a kill-on-close job ties the server to Dictador."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_ulonglong) for name in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class BASIC_LIMITS(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class EXTENDED_LIMITS(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BASIC_LIMITS), ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+    JobObjectExtendedLimitInformation = 9
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    job = kernel32.CreateJobObjectW(None, None)
+    limits = EXTENDED_LIMITS()
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ok = kernel32.SetInformationJobObject(
+        job, JobObjectExtendedLimitInformation, ctypes.byref(limits), ctypes.sizeof(limits)
+    ) and kernel32.AssignProcessToJobObject(job, wintypes.HANDLE(process._handle))
+    if not ok:
+        log.warning("No se pudo atar whisper-server a Dictador (error %d)", ctypes.get_last_error())
+    return job  # keep the handle open for Dictador's lifetime; Windows closes it on exit
+
+
 def _free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -126,6 +172,8 @@ class WhisperServer:
                 args, stdout=server_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 cwd=os.path.dirname(os.path.abspath(self.binary)), creationflags=flags,
             )
+        self._job = _kill_with_parent(self.process)
+        atexit.register(self.stop)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
@@ -139,7 +187,7 @@ class WhisperServer:
 
     def _healthy(self):
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1) as response:
+            with _OPENER.open(f"http://127.0.0.1:{self.port}/health", timeout=1) as response:
                 return response.status == 200
         except (urllib.error.URLError, OSError):
             return False
@@ -158,7 +206,7 @@ class WhisperServer:
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/inference", data=body, headers={"Content-Type": content_type}
         )
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with _OPENER.open(request, timeout=300) as response:
             return json.loads(response.read().decode("utf-8")).get("text", "")
 
     def stop(self):

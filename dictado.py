@@ -146,6 +146,26 @@ def make_server_factory(config):
     return make_server
 
 
+def load_engine(icon, dictation, show_state):
+    icon.visible = True
+    try:
+        config = load_config(CONFIG_FILE)
+        log.info("Dictador %s - modelo '%s', dispositivo '%s'", __version__, config["model"], config["device"])
+        started = time.time()
+        dictation.model = start_engine(config["device"], make_server_factory(config))
+        log.info("Motor listo en %.1f s usando %s, %d hilos", time.time() - started,
+                 dictation.model.backend, dictation.model.threads)
+        log.info("Micrófono: %s", sd.query_devices(kind="input")["name"])
+        keyboard.add_hotkey(HOTKEY, dictation.toggle)
+        show_state("idle")
+        log.info(f"Listo. Presioná {HOTKEY} para empezar/terminar.")
+    except Exception:
+        log.exception("No se pudo iniciar")
+        if dictation.model is not None:
+            dictation.model.stop()
+        icon.stop()
+
+
 def main():
     tray = pystray.Icon("dictador", make_icon("loading"), TITLES["loading"])
 
@@ -157,23 +177,6 @@ def main():
         tray.title = title
 
     dictation = Dictation(model=None, on_state_change=show_state)
-
-    def load_model(icon):
-        icon.visible = True
-        try:
-            config = load_config(CONFIG_FILE)
-            log.info("Dictador %s - modelo '%s', dispositivo '%s'", __version__, config["model"], config["device"])
-            started = time.time()
-            dictation.model = start_engine(config["device"], make_server_factory(config))
-            log.info("Motor listo en %.1f s usando %s, %d hilos", time.time() - started,
-                     dictation.model.backend, dictation.model.threads)
-            log.info("Micrófono: %s", sd.query_devices(kind="input")["name"])
-            keyboard.add_hotkey(HOTKEY, dictation.toggle)
-            show_state("idle")
-            log.info(f"Listo. Presioná {HOTKEY} para empezar/terminar.")
-        except Exception:
-            log.exception("No se pudo iniciar")
-            icon.stop()
 
     def exit_app(icon, _item):
         log.info("Saliendo")
@@ -189,7 +192,7 @@ def main():
         ),
         pystray.MenuItem("Salir", exit_app),
     )
-    tray.run(setup=load_model)
+    tray.run(setup=lambda icon: load_engine(icon, dictation, show_state))
 
 
 if __name__ == "__main__":

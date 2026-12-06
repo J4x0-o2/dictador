@@ -112,3 +112,37 @@ def test_gpu_mode_does_not_fall_back():
     with pytest.raises(engine.EngineError):
         engine.start_engine("gpu", factory)
     assert calls == [True]
+
+
+def test_transcribe_talks_to_loopback_even_with_a_system_proxy(monkeypatch):
+    import http.server
+    import threading
+
+    received = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            received["body"] = self.rfile.read(int(self.headers["Content-Length"]))
+            payload = b'{"text": " Hola mundo"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_):
+            pass
+
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # nothing listens there
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    server = engine.WhisperServer("s", "m", threads=1, language="es", use_gpu=False, log_path="x")
+    server.port = httpd.server_address[1]
+    try:
+        assert server.transcribe(np.zeros(1600, dtype=np.float32)) == " Hola mundo"
+    finally:
+        httpd.shutdown()
+    assert b'name="response_format"\r\n\r\njson' in received["body"]
+    assert b'filename="audio.wav"' in received["body"]
