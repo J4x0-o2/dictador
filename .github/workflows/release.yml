@@ -30,13 +30,21 @@ jobs:
           Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
           Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
 
+      - name: Set up MSVC tools (dumpbin)
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Configure
+        # Static MSVC runtime and ggml's own thread pool (no OpenMP), so the
+        # zip runs on machines without the Visual C++ redistributable.
         run: >
           cmake -S whisper.cpp -B build -A x64
           -DBUILD_SHARED_LIBS=ON
           -DGGML_BACKEND_DL=ON
           -DGGML_CPU_ALL_VARIANTS=ON
           -DGGML_VULKAN=ON
+          -DGGML_OPENMP=OFF
+          -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           -DWHISPER_BUILD_TESTS=OFF
           -DWHISPER_BUILD_SERVER=ON
 
@@ -50,6 +58,8 @@ jobs:
           Get-ChildItem bin | Format-Table Name, Length
           if (-not (Test-Path bin\whisper-server.exe)) { throw "whisper-server.exe missing" }
           if (-not (Test-Path bin\ggml-vulkan.dll)) { throw "ggml-vulkan.dll missing" }
+          $deps = Get-ChildItem bin\*.exe, bin\*.dll | ForEach-Object { dumpbin /dependents $_.FullName } | Out-String
+          if ($deps -match '(?i)(msvcp|vcruntime|vcomp)\d+') { throw "binaries still need the MSVC runtime: $($Matches[0])" }
           Compress-Archive -Path bin\* -DestinationPath whisper-server-win-x64.zip
 
       - name: Upload artifact

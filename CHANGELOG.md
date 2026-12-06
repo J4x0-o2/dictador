@@ -24,10 +24,11 @@ The version lives in `version.py`. A release is a `vX.Y.Z` git tag; pushing it b
 ### Added
 
 - `config.json` options `device` (`auto`, `gpu`, `cpu`; default `auto`) and `threads` (default: automatic).
-- The tray tooltip and `dictado.log` show the version and the device in use (for example `GPU (AMD Radeon Graphics)`).
+- The tray tooltip shows the device in use (for example `GPU (AMD Radeon Graphics)`); `dictado.log` also records the version.
+- `whisper-server` is tied to Dictador: it closes with the app, even after a crash.
 - Silero voice activity detection inside whisper.cpp, so silence is not transcribed.
 - `whisper-server.log` with the engine's own output, for troubleshooting.
-- GitHub Actions release workflow that builds `whisper-server` for Windows x64 with Vulkan.
+- GitHub Actions release workflow that builds `whisper-server` for Windows x64 with Vulkan and a static MSVC runtime (no Visual C++ redistributable needed).
 - README banner (`assets/banner.svg`).
 
 ### Removed

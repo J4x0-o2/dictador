@@ -33,7 +33,11 @@ function Install-Dictador {
     if ($env:DICTADOR_VERSION) {
         $tag = "v" + $env:DICTADOR_VERSION.TrimStart("v")
     } else {
-        $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
+        try {
+            $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
+        } catch {
+            throw "No se encontró ninguna versión publicada de Dictador (las releases traen el motor). Probá más tarde o fijá `$env:DICTADOR_VERSION."
+        }
     }
     $ref = if ($env:DICTADOR_REF) { $env:DICTADOR_REF } else { $tag }
     $sourceUrl = if ($env:DICTADOR_REF) {
@@ -88,7 +92,11 @@ function Install-Dictador {
 
         Write-Host "[3/6] Descargando el motor de transcripción (whisper.cpp con GPU Vulkan)..."
         $binZip = Join-Path $tmp "whisper-server.zip"
-        Invoke-WebRequest "https://github.com/$repo/releases/download/$tag/whisper-server-win-x64.zip" -OutFile $binZip
+        try {
+            Invoke-WebRequest "https://github.com/$repo/releases/download/$tag/whisper-server-win-x64.zip" -OutFile $binZip
+        } catch {
+            throw "La versión $tag no tiene el motor publicado (whisper-server-win-x64.zip). Elegí otra con `$env:DICTADOR_VERSION."
+        }
         if (Test-Path $binDir) { Remove-Item $binDir -Recurse -Force }
         Expand-Archive $binZip -DestinationPath $binDir
     } finally {
@@ -107,8 +115,12 @@ function Install-Dictador {
     $config = @{ model = $model; device = "auto" }
     if (Test-Path $configPath) {
         # Keep settings the user already chose (device, threads), but apply the new model.
-        $old = Get-Content $configPath -Raw | ConvertFrom-Json
-        foreach ($p in $old.PSObject.Properties) { if ($p.Name -ne "model") { $config[$p.Name] = $p.Value } }
+        try {
+            $old = Get-Content $configPath -Raw | ConvertFrom-Json
+            foreach ($p in $old.PSObject.Properties) { if ($p.Name -ne "model") { $config[$p.Name] = $p.Value } }
+        } catch {
+            Write-Host "config.json anterior ilegible; se reemplaza por uno nuevo." -ForegroundColor Yellow
+        }
     }
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 
